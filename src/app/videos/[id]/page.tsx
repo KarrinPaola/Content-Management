@@ -108,6 +108,17 @@ export default function VideoDetailPage() {
   const [feedbackComment, setFeedbackComment] = useState('');
   const [submittingFeedback, setSubmittingFeedback] = useState(false);
 
+  // Quick Note State
+  const [showNotePanel, setShowNotePanel] = useState(false);
+  const [noteText, setNoteText] = useState('');
+  const [noteTimestamp, setNoteTimestamp] = useState<number | null>(null);
+  const [noteBranch, setNoteBranch] = useState<'title' | 'thumbnail' | 'video'>('video');
+  const [savingNote, setSavingNote] = useState(false);
+
+  const playerRef = useRef<any>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const noteInputRef = useRef<HTMLTextAreaElement>(null);
+
   // Load Video Detail & User details
   const loadVideo = async () => {
     try {
@@ -150,6 +161,197 @@ export default function VideoDetailPage() {
     loadChannels();
     loadVideo();
   }, [videoId, platform]);
+
+  // Dynamic load YouTube Player API script
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if ((window as any).YT) return;
+
+    const tag = document.createElement('script');
+    tag.src = 'https://www.youtube.com/iframe_api';
+    const firstScriptTag = document.getElementsByTagName('script')[0];
+    firstScriptTag.parentNode?.insertBefore(tag, firstScriptTag);
+  }, []);
+
+  // Initialize YouTube player
+  useEffect(() => {
+    if (!video || !video.videoYoutubeLink || !video.videoYoutubeLink.includes('youtu')) return;
+
+    let checkInterval: NodeJS.Timeout | null = null;
+
+    const initPlayer = () => {
+      const YT = (window as any).YT;
+      if (YT && YT.Player) {
+        const iframe = document.getElementById('youtube-embed-player');
+        if (iframe) {
+          try {
+            playerRef.current = new YT.Player('youtube-embed-player', {
+              events: {
+                onReady: () => {
+                  console.log('YouTube Player API is ready and bound.');
+                }
+              }
+            });
+            if (checkInterval) {
+              clearInterval(checkInterval);
+            }
+          } catch (e) {
+            console.error('Error instantiating YouTube Player:', e);
+          }
+        }
+      }
+    };
+
+    checkInterval = setInterval(() => {
+      if ((window as any).YT && (window as any).YT.Player) {
+        initPlayer();
+      }
+    }, 500);
+
+    return () => {
+      clearInterval(checkInterval);
+      if (playerRef.current && typeof playerRef.current.destroy === 'function') {
+        try {
+          playerRef.current.destroy();
+        } catch (e) {
+          // ignore
+        }
+        playerRef.current = null;
+      }
+    };
+  }, [video?.videoYoutubeLink]);
+
+  const playVideo = () => {
+    if (playerRef.current && typeof playerRef.current.playVideo === 'function') {
+      playerRef.current.playVideo();
+    }
+  };
+
+  const pauseVideo = () => {
+    if (playerRef.current && typeof playerRef.current.pauseVideo === 'function') {
+      playerRef.current.pauseVideo();
+    }
+  };
+
+  const seekTo = (seconds: number) => {
+    if (playerRef.current && typeof playerRef.current.seekTo === 'function') {
+      playerRef.current.seekTo(seconds, true);
+      playerRef.current.playVideo();
+    }
+  };
+
+  const getCurrentPlayerTime = (): number => {
+    if (playerRef.current && typeof playerRef.current.getCurrentTime === 'function') {
+      return Math.floor(playerRef.current.getCurrentTime());
+    }
+    return 0;
+  };
+
+  // Listen for Space key globally to pause and note error
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (!video || !video.videoYoutubeLink || !video.videoYoutubeLink.includes('youtu')) return;
+
+      // Check role permissions: only Creators and Managers can add notes
+      const activeRole = currentUser?.activeRole;
+      const isCreator = activeRole === 'content_creator' && currentUser?.id === video.creatorId;
+      const isManager = activeRole === 'content_manager';
+      if (!(isCreator || isManager)) return;
+      if (video.status === 'published') return;
+
+      const target = e.target as HTMLElement;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        
+        const currentSeconds = getCurrentPlayerTime();
+        setNoteTimestamp(currentSeconds);
+        pauseVideo();
+        
+        setShowNotePanel(true);
+        setTimeout(() => {
+          noteInputRef.current?.focus();
+        }, 100);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [video, currentUser]);
+
+  // Click outside to close note panel and play video
+  useEffect(() => {
+    if (!showNotePanel) return;
+
+    const handleClickOutside = (e: MouseEvent) => {
+      if (panelRef.current && !panelRef.current.contains(e.target as Node)) {
+        setShowNotePanel(false);
+        setNoteText('');
+        playVideo();
+      }
+    };
+
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
+  }, [showNotePanel]);
+
+  const formatTime = (seconds: number): string => {
+    const mins = Math.floor(seconds / 60);
+    const secs = seconds % 60;
+    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  };
+
+  const handleSaveQuickNote = async () => {
+    if (!noteText.trim() || !video) return;
+
+    setSavingNote(true);
+    try {
+      const timePrefix = noteTimestamp !== null ? `[${formatTime(noteTimestamp)}] ` : '';
+      const finalComment = `${timePrefix}${noteText.trim()}`;
+
+      const res = await fetch('/api/feedbacks', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          videoId: video.id,
+          branch: noteBranch,
+          comment: finalComment,
+        }),
+      });
+
+      if (res.ok) {
+        setNoteText('');
+        setShowNotePanel(false);
+        await loadVideo();
+        playVideo();
+      } else {
+        const data = await res.json();
+        alert(data.error || 'Lỗi khi gửi phản hồi.');
+      }
+    } catch (err) {
+      alert('Lỗi kết nối.');
+    } finally {
+      setSavingNote(false);
+    }
+  };
+
+  const handleCancelQuickNote = () => {
+    setNoteText('');
+    setShowNotePanel(false);
+    playVideo();
+  };
 
   const getChannelInfo = (slug: string) => {
     const ch = channels.find(c => c.slug === slug);
@@ -659,15 +861,101 @@ export default function VideoDetailPage() {
                       
                       {/* Embed Player */}
                       {video.videoYoutubeLink.includes('youtu') && (
-                        <div className="mt-2 rounded overflow-hidden border border-divider-soft aspect-video bg-black">
-                          <iframe
-                            className="w-full h-full"
-                            src={`https://www.youtube.com/embed/${
-                              video.videoYoutubeLink.split('/').pop()?.split('?')[0].split('&')[0] || ''
-                            }`}
-                            title="YouTube unlisted player"
-                            allowFullScreen
-                          ></iframe>
+                        <div className="flex flex-col gap-2">
+                          <div className="mt-2 rounded overflow-hidden border border-divider-soft aspect-video bg-black relative">
+                            <iframe
+                              id="youtube-embed-player"
+                              className="w-full h-full"
+                              src={`https://www.youtube.com/embed/${
+                                video.videoYoutubeLink.split('/').pop()?.split('?')[0].split('&')[0] || ''
+                              }?enablejsapi=1`}
+                              title="YouTube unlisted player"
+                              allowFullScreen
+                            ></iframe>
+                          </div>
+                          
+                          {(isCreator || isManager) && video.status !== 'published' && (
+                            <span className="text-[10px] text-ink-muted-48 italic select-none">
+                              💡 Mẹo: Nhấn phím <strong>Space</strong> khi đang xem video để dừng phát và ghi nhanh lỗi sai tại thời điểm đó.
+                            </span>
+                          )}
+
+                          {/* Quick Note Panel */}
+                          {showNotePanel && (
+                            <div
+                              ref={panelRef}
+                              className="mt-2 bg-surface-pearl border border-primary/20 rounded-lg p-4 shadow-md transition-all duration-300 animate-in slide-in-from-top-4 duration-300 origin-top flex flex-col gap-3 font-apple-text"
+                            >
+                              <div className="flex items-center justify-between">
+                                <span className="text-[10px] font-semibold text-ink-muted-80 uppercase tracking-wide flex items-center gap-1.5">
+                                  <svg className="w-3.5 h-3.5 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+                                    <path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                                  </svg>
+                                  Ghi chú lỗi nhanh (Bản dựng YouTube)
+                                </span>
+                                
+                                {noteTimestamp !== null && (
+                                  <span className="px-2 py-0.5 text-[10px] font-bold bg-primary/10 text-primary border border-primary/20 rounded-full flex items-center gap-1">
+                                    ⏱ Mốc: {formatTime(noteTimestamp)}
+                                  </span>
+                                )}
+                              </div>
+
+                              <div className="grid grid-cols-1 sm:grid-cols-3 items-center gap-2 text-xs">
+                                <span className="text-ink font-medium">Nhánh xảy ra lỗi:</span>
+                                <div className="sm:col-span-2">
+                                  <Select
+                                    options={platform === 'youtube' ? [
+                                      { value: 'title', label: 'Nhánh 1: Tiêu đề (Title)' },
+                                      { value: 'thumbnail', label: 'Nhánh 2: Thumbnail' },
+                                      { value: 'video', label: 'Nhánh 3: Dựng Video' },
+                                    ] : [
+                                      { value: 'title', label: 'Nhánh 1: Tiêu đề (Title)' },
+                                      { value: 'video', label: 'Nhánh 2: Dựng Video' },
+                                    ]}
+                                    value={noteBranch}
+                                    onChange={(e) => setNoteBranch(e.target.value as any)}
+                                    disabled={savingNote}
+                                    className="py-1 text-xs"
+                                  />
+                                </div>
+                              </div>
+
+                              <TextArea
+                                ref={noteInputRef}
+                                placeholder="Nhập nhanh mô tả lỗi tại đây (Nhấn Enter để gửi, Shift+Enter để xuống dòng)..."
+                                value={noteText}
+                                onChange={(e) => setNoteText(e.target.value)}
+                                disabled={savingNote}
+                                className="min-h-[60px] text-xs"
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' && !e.shiftKey) {
+                                    e.preventDefault();
+                                    handleSaveQuickNote();
+                                  }
+                                }}
+                              />
+
+                              <div className="flex gap-2 justify-end">
+                                <Button
+                                  variant="pearl"
+                                  className="py-1 px-3 text-xs"
+                                  onClick={handleCancelQuickNote}
+                                  disabled={savingNote}
+                                >
+                                  Hủy & Tiếp tục phát
+                                </Button>
+                                <Button
+                                  variant="primary"
+                                  className="py-1 px-3 text-xs font-semibold"
+                                  onClick={() => handleSaveQuickNote()}
+                                  disabled={savingNote || !noteText.trim()}
+                                >
+                                  {savingNote ? 'Đang lưu...' : 'Lưu phản hồi'}
+                                </Button>
+                              </div>
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
@@ -802,7 +1090,31 @@ export default function VideoDetailPage() {
                         </div>
 
                         <p className={`text-[12px] leading-relaxed whitespace-pre-wrap ${f.isResolved ? 'line-through text-zinc-400' : ''}`}>
-                          {f.comment}
+                          {(() => {
+                            const match = f.comment.match(/^\[(\d{2}):(\d{2})\]\s*(.*)$/);
+                            if (match) {
+                              const mins = parseInt(match[1], 10);
+                              const secs = parseInt(match[2], 10);
+                              const totalSecs = mins * 60 + secs;
+                              const timeText = `${match[1]}:${match[2]}`;
+                              const commentBody = match[3];
+
+                              return (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => seekTo(totalSecs)}
+                                    className="inline-flex items-center gap-1 bg-primary/10 text-primary hover:bg-primary/20 border border-primary/20 rounded px-1 py-0.2 text-[9px] font-bold mr-1.5 cursor-pointer active-scale select-none"
+                                    title="Click để seek tới mốc thời gian này"
+                                  >
+                                    ⏱ {timeText}
+                                  </button>
+                                  <span>{commentBody}</span>
+                                </>
+                              );
+                            }
+                            return f.comment;
+                          })()}
                         </p>
 
                         {/* Resolver Info */}

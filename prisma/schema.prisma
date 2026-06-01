@@ -1,0 +1,206 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id                      Int                 @id @default(autoincrement())
+  username                String              @unique
+  password                String
+  fullName                String
+  roles                   String              // "content_creator,editor,designer,content_manager"
+  activeRole              String              // Default active role
+  createdAt               DateTime            @default(now())
+  
+  youtubeVideosCreated    YoutubeVideo[]      @relation("YoutubeVideoCreator")
+  youtubeVideosAssigned   YoutubeVideo[]      @relation("YoutubeVideoEditor")
+  youtubeVideosPhysical   YoutubeVideo[]      @relation("YoutubeVideoPhysicalCard")
+  youtubeVideosDesigned   YoutubeVideo[]      @relation("YoutubeVideoDesigner")
+  youtubeVideosManaged    YoutubeVideo[]      @relation("YoutubeVideoManager")
+  
+  tiktokVideosCreated     TiktokVideo[]       @relation("TiktokVideoCreator")
+  tiktokVideosAssigned    TiktokVideo[]       @relation("TiktokVideoEditor")
+  tiktokVideosPhysical    TiktokVideo[]       @relation("TiktokVideoPhysicalCard")
+  tiktokVideosManaged     TiktokVideo[]       @relation("TiktokVideoManager")
+  
+  youtubeFeedbacksCreated YoutubeFeedback[]  @relation("YoutubeFeedbackCreator")
+  youtubeFeedbacksResolved YoutubeFeedback[] @relation("YoutubeFeedbackResolver")
+  
+  tiktokFeedbacksCreated  TiktokFeedback[]    @relation("TiktokFeedbackCreator")
+  tiktokFeedbacksResolved TiktokFeedback[]   @relation("TiktokFeedbackResolver")
+  
+  notifications           Notification[]      @relation("UserNotification")
+  
+  youtubeHistoryLogs      YoutubeHistoryLog[] @relation("YoutubeUserHistory")
+  tiktokHistoryLogs       TiktokHistoryLog[]  @relation("TiktokUserHistory")
+
+  youtubeChannels         YoutubeChannel[]    @relation("YoutubeChannelCreator")
+  tiktokChannels          TiktokChannel[]     @relation("TiktokChannelCreator")
+}
+
+model YoutubeChannel {
+  id        Int            @id @default(autoincrement())
+  name      String         @unique
+  slug      String         @unique
+  color     String         @default("#0066cc")
+  createdAt DateTime       @default(now())
+
+  creatorId Int?
+  creator   User?          @relation("YoutubeChannelCreator", fields: [creatorId], references: [id], onDelete: SetNull)
+}
+
+model TiktokChannel {
+  id        Int            @id @default(autoincrement())
+  name      String         @unique
+  slug      String         @unique
+  color     String         @default("#0066cc")
+  createdAt DateTime       @default(now())
+
+  creatorId Int?
+  creator   User?          @relation("TiktokChannelCreator", fields: [creatorId], references: [id], onDelete: SetNull)
+}
+
+model YoutubeVideo {
+  id                     Int                 @id @default(autoincrement())
+  monthCycle             String              // "2026-05"
+  channelSlug            String              @default("relab")
+  titleText              String?
+  titleStatus            String              @default("todo") // "todo" | "done"
+  titleCompletedAt       DateTime?
+  briefThumbnail         String?
+  thumbnailUrl           String?
+  thumbnailStatus        String              @default("todo") // "todo" | "done"
+  thumbnailCompletedAt   DateTime?
+  videoYoutubeLink       String?
+  videoStatus            String              @default("todo") // "todo" | "done"
+  videoCompletedAt       DateTime?
+  rawFileSource          String              // "physical_card" | "google_drive"
+  googleDriveLink        String?
+  physicalCardEditorId   Int?
+  assignedEditorId       Int?
+  designerId             Int?
+  creatorId              Int
+  managerId              Int?
+  status                 String              @default("info_pending") // "info_pending" | "in_progress" | "feedback" | "ready_to_publish" | "published"
+  publishedAt            DateTime?
+  createdAt              DateTime            @default(now())
+  updatedAt              DateTime            @updatedAt
+
+  creator                User                @relation("YoutubeVideoCreator", fields: [creatorId], references: [id])
+  editor                 User?               @relation("YoutubeVideoEditor", fields: [assignedEditorId], references: [id])
+  physicalCardEditor     User?               @relation("YoutubeVideoPhysicalCard", fields: [physicalCardEditorId], references: [id])
+  designer               User?               @relation("YoutubeVideoDesigner", fields: [designerId], references: [id])
+  manager                User?               @relation("YoutubeVideoManager", fields: [managerId], references: [id])
+
+  feedbacks              YoutubeFeedback[]
+  historyLogs            YoutubeHistoryLog[]
+  notifications          Notification[]
+
+  @@index([monthCycle])
+}
+
+model TiktokVideo {
+  id                     Int                 @id @default(autoincrement())
+  monthCycle             String              // "2026-05"
+  channelSlug            String              @default("relab-tiktok")
+  titleText              String?
+  titleStatus            String              @default("todo") // "todo" | "done"
+  titleCompletedAt       DateTime?
+  videoYoutubeLink       String?             // link bản dựng Tiktok (Drive/Youtube Unlisted/etc)
+  videoStatus            String              @default("todo") // "todo" | "done"
+  videoCompletedAt       DateTime?
+  rawFileSource          String              // "physical_card" | "google_drive"
+  googleDriveLink        String?
+  physicalCardEditorId   Int?
+  assignedEditorId       Int?
+  creatorId              Int
+  managerId              Int?
+  status                 String              @default("info_pending") // "info_pending" | "in_progress" | "feedback" | "ready_to_publish" | "published"
+  publishedAt            DateTime?
+  createdAt              DateTime            @default(now())
+  updatedAt              DateTime            @updatedAt
+
+  creator                User                @relation("TiktokVideoCreator", fields: [creatorId], references: [id])
+  editor                 User?               @relation("TiktokVideoEditor", fields: [assignedEditorId], references: [id])
+  physicalCardEditor     User?               @relation("TiktokVideoPhysicalCard", fields: [physicalCardEditorId], references: [id])
+  manager                User?               @relation("TiktokVideoManager", fields: [managerId], references: [id])
+
+  feedbacks              TiktokFeedback[]
+  historyLogs            TiktokHistoryLog[]
+  notifications          Notification[]
+
+  @@index([monthCycle])
+}
+
+model YoutubeFeedback {
+  id             Int       @id @default(autoincrement())
+  videoId        Int
+  branch         String    // "title" | "thumbnail" | "video"
+  comment        String
+  isResolved     Boolean   @default(false)
+  createdById    Int
+  resolvedById   Int?
+  createdAt      DateTime  @default(now())
+  resolvedAt     DateTime?
+
+  video          YoutubeVideo @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  creator        User         @relation("YoutubeFeedbackCreator", fields: [createdById], references: [id])
+  resolver       User?        @relation("YoutubeFeedbackResolver", fields: [resolvedById], references: [id])
+}
+
+model TiktokFeedback {
+  id             Int       @id @default(autoincrement())
+  videoId        Int
+  branch         String    // "title" | "video"
+  comment        String
+  isResolved     Boolean   @default(false)
+  createdById    Int
+  resolvedById   Int?
+  createdAt      DateTime  @default(now())
+  resolvedAt     DateTime?
+
+  video          TiktokVideo @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  creator        User        @relation("TiktokFeedbackCreator", fields: [createdById], references: [id])
+  resolver       User?       @relation("TiktokFeedbackResolver", fields: [resolvedById], references: [id])
+}
+
+model Notification {
+  id             Int       @id @default(autoincrement())
+  userId         Int
+  youtubeVideoId Int?
+  tiktokVideoId  Int?
+  message        String
+  isRead         Boolean   @default(false)
+  createdAt      DateTime  @default(now())
+
+  user           User      @relation("UserNotification", fields: [userId], references: [id], onDelete: Cascade)
+  youtubeVideo   YoutubeVideo? @relation(fields: [youtubeVideoId], references: [id], onDelete: Cascade)
+  tiktokVideo    TiktokVideo?  @relation(fields: [tiktokVideoId], references: [id], onDelete: Cascade)
+}
+
+model YoutubeHistoryLog {
+  id         Int      @id @default(autoincrement())
+  videoId    Int
+  userId     Int
+  actionType String   // "create_video", "update_title", etc.
+  details    String
+  createdAt  DateTime @default(now())
+
+  video      YoutubeVideo @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  user       User         @relation("YoutubeUserHistory", fields: [userId], references: [id])
+}
+
+model TiktokHistoryLog {
+  id         Int      @id @default(autoincrement())
+  videoId    Int
+  userId     Int
+  actionType String   // "create_video", "update_title", etc.
+  details    String
+  createdAt  DateTime @default(now())
+
+  video      TiktokVideo @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  user       User        @relation("TiktokUserHistory", fields: [userId], references: [id])
+}

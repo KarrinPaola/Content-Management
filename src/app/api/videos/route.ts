@@ -25,7 +25,7 @@ export async function GET(request: Request) {
       return NextResponse.json([]);
     }
 
-    let whereClause: any = { monthCycle };
+    const whereClause: any = { monthCycle };
 
     if (activeRole === 'content_creator') {
       const allowedChannels = platform === 'tiktok'
